@@ -57,9 +57,11 @@ import {
   DEFAULT_APP_SETTINGS,
   loadAlarmPreferences,
   loadAppSettings,
+  loadRecentPlaces,
   loadSavedStops,
   persistAlarmPreferences,
   persistAppSettings,
+  persistRecentPlaces,
   persistSavedStops,
 } from '../storage/persistence';
 import { CUBAO_START_LNG_LAT } from '../theme/mapStyle';
@@ -69,6 +71,7 @@ import type {
   AppView,
   LngLat,
   MainTab,
+  RecentPlace,
   SavedStop,
   TripConfig,
   TripSnapshot,
@@ -80,11 +83,14 @@ export interface HimpilStoreValue {
   navigateTab: (tab: MainTab) => void;
   openSetup: (stop?: SavedStop | null) => void;
   openTripView: () => void;
-  editingStop: SavedStop | null | undefined; // undefined = keep last, null = brand new, SavedStop = edit existing
+  editingStop: SavedStop | null | undefined;
 
   savedStops: SavedStop[];
   saveStop: (stop: SavedStop) => void;
   deleteStop: (id: string) => void;
+
+  recentPlaces: RecentPlace[];
+  addRecentPlace: (name: string, coordinate: LngLat) => void;
 
   alarmPrefs: AlarmPreferences;
   updateAlarmPrefs: (patch: Partial<AlarmPreferences>) => void;
@@ -135,6 +141,7 @@ export function HimpilStoreProvider({
   );
 
   const [savedStops, setSavedStops] = useState<SavedStop[]>([]);
+  const [recentPlaces, setRecentPlaces] = useState<RecentPlace[]>([]);
   const [alarmPrefs, setAlarmPrefs] =
     useState<AlarmPreferences>(DEFAULT_ALARM_PREFS);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_APP_SETTINGS);
@@ -175,10 +182,12 @@ export function HimpilStoreProvider({
   useEffect(() => {
     Promise.all([
       loadSavedStops(),
+      loadRecentPlaces(),
       loadAlarmPreferences(),
       loadAppSettings(),
-    ]).then(([stops, prefs, appSet]) => {
+    ]).then(([stops, recents, prefs, appSet]) => {
       setSavedStops(stops);
+      setRecentPlaces(recents);
       setAlarmPrefs(prefs);
       setSettings(appSet);
     });
@@ -503,6 +512,27 @@ export function HimpilStoreProvider({
     });
   }, []);
 
+  const addRecentPlace = useCallback((name: string, coordinate: LngLat) => {
+    const clean = name.trim();
+    if (!clean) return;
+    setRecentPlaces((prev) => {
+      const filtered = prev.filter(
+        (r) => r.name.trim().toLowerCase() !== clean.toLowerCase()
+      );
+      const next: RecentPlace[] = [
+        {
+          id: `recent-${Date.now()}`,
+          name: clean,
+          coordinate,
+          timestamp: Date.now(),
+        },
+        ...filtered,
+      ].slice(0, 6);
+      persistRecentPlaces(next);
+      return next;
+    });
+  }, []);
+
   const updateAlarmPrefs = useCallback((patch: Partial<AlarmPreferences>) => {
     setAlarmPrefs((prev) => {
       const next = { ...prev, ...patch };
@@ -534,6 +564,8 @@ export function HimpilStoreProvider({
       savedStops,
       saveStop,
       deleteStop,
+      recentPlaces,
+      addRecentPlace,
       alarmPrefs,
       updateAlarmPrefs,
       settings,
@@ -558,6 +590,8 @@ export function HimpilStoreProvider({
       savedStops,
       saveStop,
       deleteStop,
+      recentPlaces,
+      addRecentPlace,
       alarmPrefs,
       updateAlarmPrefs,
       settings,

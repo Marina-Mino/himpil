@@ -1,5 +1,4 @@
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
-import * as Haptics from 'expo-haptics';
+import { useAudioPlayer } from 'expo-audio';
 import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react';
 import { useColorScheme } from 'react-native';
 import {
@@ -29,7 +28,8 @@ export interface ThemeProviderProps {
 
 export function ThemeProvider({ settings, children }: ThemeProviderProps) {
   const systemScheme = useColorScheme();
-  const clickPlayerRef = useRef<AudioPlayer | null>(null);
+  const clickPlayer = useAudioPlayer(CLICK_SOUND_ASSET);
+  const lastClickMsRef = useRef(0);
 
   const isDark =
     settings.theme === 'dark' ||
@@ -50,20 +50,24 @@ export function ThemeProvider({ settings, children }: ThemeProviderProps) {
     [settings.units]
   );
 
+  /**
+   * Sound-only crisp tap click (zero haptic vibration on UI taps).
+   * Throttled and guarded so rapid taps never stall Android Media3.
+   */
   const playTapFeedback = useCallback(() => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const now = Date.now();
+    if (now - lastClickMsRef.current < 45) return;
+    lastClickMsRef.current = now;
+
     try {
-      if (!clickPlayerRef.current) {
-        clickPlayerRef.current = createAudioPlayer(CLICK_SOUND_ASSET);
-        clickPlayerRef.current.volume = 0.25;
-      }
-      const player = clickPlayerRef.current;
-      player.seekTo(0).catch(() => {});
-      player.play();
+      if (!clickPlayer.isLoaded) return;
+      clickPlayer.volume = 0.35;
+      clickPlayer.seekTo(0).catch(() => {});
+      clickPlayer.play();
     } catch {
-      // Safe fallback in environments without native audio
+      // Safe no-op if audio player is busy
     }
-  }, []);
+  }, [clickPlayer]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({ palette, isDark, t, formatDist, playTapFeedback }),

@@ -1,10 +1,16 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { AlarmPreferences, AppSettings, SavedStop } from '../types/himpil';
+import type {
+  AlarmPreferences,
+  AppSettings,
+  RecentPlace,
+  SavedStop,
+} from '../types/himpil';
 
 const KEYS = {
   SAVED_STOPS: '@himpil/saved_stops_v2',
   ALARM_PREFS: '@himpil/alarm_prefs_v2',
   APP_SETTINGS: '@himpil/app_settings_v2',
+  RECENT_PLACES: '@himpil/recent_places_v1',
 } as const;
 
 export const DEFAULT_ALARM_PREFS: AlarmPreferences = {
@@ -134,6 +140,27 @@ export async function loadAppSettings(): Promise<AppSettings> {
 export async function persistAppSettings(settings: AppSettings): Promise<void> {
   try {
     await AsyncStorage.setItem(KEYS.APP_SETTINGS, JSON.stringify(settings));
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function loadRecentPlaces(): Promise<RecentPlace[]> {
+  try {
+    const raw = await AsyncStorage.getItem(KEYS.RECENT_PLACES);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as RecentPlace[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function persistRecentPlaces(
+  places: RecentPlace[]
+): Promise<void> {
+  try {
+    await AsyncStorage.setItem(KEYS.RECENT_PLACES, JSON.stringify(places));
   } catch {
     // Non-fatal
   }

@@ -15,7 +15,11 @@ import { fonts, radii, shadows, spacing } from '../theme/tokens';
  * - Idle: clean leaf-green 'Start Trip' CTA
  * - Active trip: compact trip card + bold red 'Stop' button
  */
-export function DashboardScreen() {
+export interface DashboardScreenProps {
+  showMap?: boolean;
+}
+
+export function DashboardScreen({ showMap = true }: DashboardScreenProps) {
   const { palette, t, formatDist, playTapFeedback } = useHimpilTheme();
   const insets = useSafeAreaInsets();
   const {
@@ -32,14 +36,16 @@ export function DashboardScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
-      <HimpilMap
-        center={tripSnapshot.currentPosition ?? currentLocation}
-        zoom={14}
-        userPosition={tripSnapshot.currentPosition ?? currentLocation}
-        zone={isTripActive ? activeTripConfig.zone : null}
-        routeCoords={isTripActive ? tripSnapshot.routeCoords : []}
-        interactive={false}
-      />
+      {showMap ? (
+        <HimpilMap
+          center={tripSnapshot.currentPosition ?? currentLocation}
+          zoom={14}
+          userPosition={tripSnapshot.currentPosition ?? currentLocation}
+          zone={isTripActive ? activeTripConfig.zone : null}
+          routeCoords={isTripActive ? tripSnapshot.routeCoords : []}
+          interactive={false}
+        />
+      ) : null}
 
       {/* Top Current Location Bar */}
       <View

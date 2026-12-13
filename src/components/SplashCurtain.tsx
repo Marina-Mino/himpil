@@ -2,8 +2,6 @@ import React, { useEffect } from 'react';
 import { Dimensions, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
-  runOnJS,
-  useAnimatedProps,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -14,9 +12,6 @@ import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 import { useHimpilTheme } from '../theme/ThemeContext';
 import { fonts } from '../theme/tokens';
 
-const AnimatedPath = Animated.createAnimatedComponent(Path);
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
 const { height: SCREEN_H } = Dimensions.get('window');
 
 export interface SplashCurtainProps {
@@ -24,59 +19,61 @@ export interface SplashCurtainProps {
 }
 
 /**
- * Animated map-route-to-destination launch screen:
- * 1. Minimalist transit route draws across the map grid
- * 2. Destination pin drops in with a spring bounce + geofence ripple blooms
- * 3. Entire splash curtain smoothly slides down to reveal the Dashboard
+ * Crash-proof animated map-route-to-destination splash screen:
+ * Uses pure hardware-accelerated Animated.View transforms + JS timeout cleanup
+ * (zero risky SVG worklet props or runOnJS teardown races on Fabric).
  */
 export function SplashCurtain({ onComplete }: SplashCurtainProps) {
   const { palette } = useHimpilTheme();
 
-  const routeProgress = useSharedValue(220);
+  const routeReveal = useSharedValue(0);
   const pinY = useSharedValue(-28);
   const pinOpacity = useSharedValue(0);
-  const rippleScale = useSharedValue(0.3);
+  const rippleScale = useSharedValue(0.35);
   const rippleOpacity = useSharedValue(0);
   const wordOpacity = useSharedValue(0);
   const curtainY = useSharedValue(0);
   const curtainOpacity = useSharedValue(1);
 
   useEffect(() => {
-    routeProgress.value = withDelay(
-      100,
-      withTiming(0, { duration: 750, easing: Easing.out(Easing.cubic) })
+    routeReveal.value = withDelay(
+      80,
+      withTiming(1, { duration: 680, easing: Easing.out(Easing.cubic) })
     );
-    wordOpacity.value = withDelay(450, withTiming(1, { duration: 400 }));
+    wordOpacity.value = withDelay(380, withTiming(1, { duration: 360 }));
 
-    pinOpacity.value = withDelay(600, withTiming(1, { duration: 180 }));
-    pinY.value = withDelay(600, withSpring(0, { damping: 12, stiffness: 200 }));
+    pinOpacity.value = withDelay(520, withTiming(1, { duration: 160 }));
+    pinY.value = withDelay(520, withSpring(0, { damping: 13, stiffness: 200 }));
 
     rippleOpacity.value = withDelay(
-      760,
-      withTiming(0.75, { duration: 150 }, () => {
-        rippleOpacity.value = withTiming(0, { duration: 520 });
+      680,
+      withTiming(0.7, { duration: 140 }, () => {
+        rippleOpacity.value = withTiming(0, { duration: 480 });
       })
     );
     rippleScale.value = withDelay(
-      760,
-      withTiming(1.65, { duration: 650, easing: Easing.out(Easing.quad) })
+      680,
+      withTiming(1.6, { duration: 600, easing: Easing.out(Easing.quad) })
     );
 
     curtainY.value = withDelay(
-      1420,
-      withTiming(
-        SCREEN_H,
-        { duration: 580, easing: Easing.inOut(Easing.cubic) },
-        (finished) => {
-          if (finished) runOnJS(onComplete)();
-        }
-      )
+      1280,
+      withTiming(SCREEN_H, {
+        duration: 500,
+        easing: Easing.inOut(Easing.cubic),
+      })
     );
-    curtainOpacity.value = withDelay(1650, withTiming(0, { duration: 280 }));
-  }, []);
+    curtainOpacity.value = withDelay(1500, withTiming(0, { duration: 240 }));
 
-  const routeProps = useAnimatedProps(() => ({
-    strokeDashoffset: routeProgress.value,
+    const doneTimer = setTimeout(() => {
+      onComplete();
+    }, 1820);
+
+    return () => clearTimeout(doneTimer);
+  }, [onComplete]);
+
+  const routeClipStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(routeReveal.value * 100)}%`,
   }));
 
   const pinStyle = useAnimatedStyle(() => ({
@@ -107,6 +104,7 @@ export function SplashCurtain({ onComplete }: SplashCurtainProps) {
       ]}
     >
       <View style={styles.illustrationWrap}>
+        {/* Base Map Grid Card */}
         <Svg width={240} height={160} viewBox="0 0 240 160">
           <Rect
             x={16}
@@ -134,15 +132,6 @@ export function SplashCurtain({ onComplete }: SplashCurtainProps) {
             stroke={palette.surfaceElevated}
             strokeWidth={2.5}
           />
-          <AnimatedPath
-            d="M52 116 C 72 90, 96 112, 122 86 C 142 66, 162 96, 186 96"
-            fill="none"
-            stroke={palette.green}
-            strokeWidth={4.5}
-            strokeLinecap="round"
-            strokeDasharray={220}
-            animatedProps={routeProps}
-          />
           <Circle
             cx={186}
             cy={96}
@@ -151,6 +140,22 @@ export function SplashCurtain({ onComplete }: SplashCurtainProps) {
             fillOpacity={0.18}
           />
         </Svg>
+
+        {/* Smoothly revealed transit route */}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.routeClip, routeClipStyle]}
+        >
+          <Svg width={240} height={160} viewBox="0 0 240 160">
+            <Path
+              d="M52 116 C 72 90, 96 112, 122 86 C 142 66, 162 96, 186 96"
+              fill="none"
+              stroke={palette.green}
+              strokeWidth={4.5}
+              strokeLinecap="round"
+            />
+          </Svg>
+        </Animated.View>
 
         {/* Geofence Ripple Ring */}
         <Animated.View
@@ -201,6 +206,13 @@ const styles = StyleSheet.create({
     width: 240,
     height: 160,
     position: 'relative',
+  },
+  routeClip: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    height: 160,
+    overflow: 'hidden',
   },
   rippleDot: {
     position: 'absolute',

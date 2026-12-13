@@ -112,3 +112,10 @@ export interface GeocodeResult {
   subtitle: string;
   coordinate: LngLat;
 }
+
+export interface RecentPlace {
+  id: string;
+  name: string;
+  coordinate: LngLat;
+  timestamp: number;
+}

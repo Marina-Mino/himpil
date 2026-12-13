@@ -3,8 +3,10 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Clock,
   Heart,
   MapPin,
+  Move,
   Search,
   Unplug,
   Volume2,
@@ -12,6 +14,8 @@ import {
 } from 'lucide-react-native';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Keyboard,
   Modal,
   PanResponder,
   Pressable,
@@ -49,6 +53,7 @@ import type {
   LngLat,
   NudgeMinute,
   PlayOnTarget,
+  RecentPlace,
   SavedStop,
 } from '../types/himpil';
 
@@ -57,13 +62,11 @@ const NUDGE_OPTIONS: Array<0 | NudgeMinute> = [0, 1, 2, 3, 4, 5];
 
 /**
  * Screen 2: Map & Alarm Setup
- * - Full-bleed MapLibre map with draggable bottom sheet (drag down for fuller map)
- * - Search bar dropdown listing Saved Stops (loads all saved settings) + Nominatim results
- * - Sleeker pink-red Save Heart next to location name
- * - Circle (radius slider + Entry/Exit) & Polygon (Undo/Reset + swapped vertex selection with + Add / Delete)
- * - Clean dashed-outline multi-color Notify / Vibrate / Alarm pills
- * - Centered vertical multi-select Subtle nudge popup
- * - Play on toggle beside Start -> with red unplugged warning icon & Speaker confirmation modal
+ * - Real live PH landmark search (ArcGIS World Geocoder + Nominatim fallback)
+ * - Clean Saved & Recents dropdown showing place names only
+ * - Pink-red Save Heart toggles both Save AND Unsave cleanly
+ * - Polygon vertex editing supports BOTH direct dragging (draggable ViewAnnotation)
+ *   AND 1-tap Move mode ('Move' -> tap anywhere on map) + '+ Add' + 'Delete'
  */
 export function MapAlarmScreen() {
   const { palette, t, formatDist, playTapFeedback } = useHimpilTheme();
@@ -71,9 +74,13 @@ export function MapAlarmScreen() {
   const {
     editingStop,
     savedStops,
+    recentPlaces,
     audioRoute,
+    currentLocation,
     navigateTab,
     saveStop,
+    deleteStop,
+    addRecentPlace,
     startTrip,
     settings,
   } = useHimpilStore();
@@ -96,6 +103,7 @@ export function MapAlarmScreen() {
     }
   );
   const [selectedVertex, setSelectedVertex] = useState<number | null>(null);
+  const [movingVertexMode, setMovingVertexMode] = useState(false);
   const [alertMode, setAlertMode] = useState<AlertMode>(
     initialStop?.alertMode ?? 'alarm'
   );
@@ -106,11 +114,10 @@ export function MapAlarmScreen() {
     initialStop?.nudges ?? [2, 5]
   );
 
-  const [searchQuery, setSearchQuery] = useState(
-    initialStop?.name ?? 'Ayala Carousel Station'
-  );
+  const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [nominatimResults, setNominatimResults] = useState<GeocodeResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<GeocodeResult[]>([]);
   const [nudgeModalOpen, setNudgeModalOpen] = useState(false);
   const [speakerModalOpen, setSpeakerModalOpen] = useState(false);
   const [sheetCollapsed, setSheetCollapsed] = useState(false);
@@ -141,71 +148,122 @@ export function MapAlarmScreen() {
     })
   ).current;
 
-  // Debounced Nominatim search
+  // Live debounced geocoding search (ArcGIS World Geocoder + Nominatim fallback)
   useEffect(() => {
-    if (!searchOpen || searchQuery.trim().length < 2) {
-      setNominatimResults([]);
+    const q = searchQuery.trim();
+    if (!searchOpen || q.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
       return;
     }
+
     const ctrl = new AbortController();
-    const timer = setTimeout(() => {
-      searchPlaces(searchQuery, ctrl.signal).then(setNominatimResults);
-    }, 350);
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const results = await searchPlaces(q, ctrl.signal, currentLocation);
+        if (!ctrl.signal.aborted) {
+          setSearchResults(results);
+        }
+      } finally {
+        if (!ctrl.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }, 320);
+
     return () => {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [searchQuery, searchOpen]);
+  }, [searchQuery, searchOpen, currentLocation]);
+
+  const triggerImmediateSearch = async () => {
+    const q = searchQuery.trim();
+    if (q.length < 2) return;
+    setSearchOpen(true);
+    setSearching(true);
+    const results = await searchPlaces(q, undefined, currentLocation);
+    setSearchResults(results);
+    setSearching(false);
+  };
 
   const mapCenter = useMemo(() => getZoneCenter(zone), [zone]);
 
-  const isSaved = useMemo(
+  // Exact matching saved stop so Heart cleanly toggles Save <-> Unsave
+  const matchedSavedStop = useMemo(
     () =>
-      savedStops.some(
+      savedStops.find(
         (s) =>
-          s.id === stopId ||
+          (stopId !== null && s.id === stopId) ||
           s.name.trim().toLowerCase() === name.trim().toLowerCase()
-      ),
+      ) ?? null,
     [savedStops, stopId, name]
   );
+  const isSaved = matchedSavedStop !== null;
 
-  const matchingSavedStops = useMemo(() => {
+  const filteredSaved = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return savedStops;
-    const filtered = savedStops.filter((s) => s.name.toLowerCase().includes(q));
-    return filtered.length > 0 ? filtered : savedStops;
+    return savedStops.filter((s) => s.name.toLowerCase().includes(q));
   }, [savedStops, searchQuery]);
+
+  const filteredRecents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const savedNames = new Set(
+      savedStops.map((s) => s.name.trim().toLowerCase())
+    );
+    return recentPlaces.filter((r) => {
+      const lower = r.name.trim().toLowerCase();
+      if (savedNames.has(lower)) return false;
+      return !q || lower.includes(q);
+    });
+  }, [recentPlaces, savedStops, searchQuery]);
 
   const applySavedStop = (stop: SavedStop) => {
     playTapFeedback();
+    Keyboard.dismiss();
     setStopId(stop.id);
     setName(stop.name);
-    setSearchQuery(stop.name);
+    setSearchQuery('');
     setAccentColor(stop.accentColor);
     setZone(stop.zone);
     setSelectedVertex(null);
+    setMovingVertexMode(false);
     setAlertMode(stop.alertMode);
     setPlayOn(stop.playOn);
     setNudges(stop.nudges);
     setSearchOpen(false);
   };
 
-  const applyGeocodeResult = (res: GeocodeResult) => {
+  const applyCoordinateChoice = (placeName: string, coord: LngLat) => {
     playTapFeedback();
+    Keyboard.dismiss();
     setStopId(null);
-    setName(res.name);
-    setSearchQuery(res.name);
+    setName(placeName);
+    setSearchQuery('');
     setSelectedVertex(null);
+    setMovingVertexMode(false);
+    addRecentPlace(placeName, coord);
     if (zone.type === 'circle') {
-      setZone({ ...zone, center: res.coordinate });
+      setZone({ ...zone, center: coord });
     } else {
-      setZone(createDefaultPolygonAround(res.coordinate));
+      setZone(createDefaultPolygonAround(coord));
     }
     setSearchOpen(false);
   };
 
+  const applyRecentPlace = (recent: RecentPlace) => {
+    applyCoordinateChoice(recent.name, recent.coordinate);
+  };
+
+  const applyGeocodeResult = (res: GeocodeResult) => {
+    applyCoordinateChoice(res.name, res.coordinate);
+  };
+
   const handleZoneTypeChange = (nextType: 'circle' | 'polygon') => {
     setSelectedVertex(null);
+    setMovingVertexMode(false);
     if (nextType === 'circle') {
       const center = getZoneCenter(zone);
       setZone({
@@ -220,14 +278,17 @@ export function MapAlarmScreen() {
   };
 
   const handleMapTap = async (coord: LngLat) => {
-    setSearchOpen(false);
+    if (searchOpen) {
+      setSearchOpen(false);
+      Keyboard.dismiss();
+    }
     if (zone.type === 'circle') {
       playTapFeedback();
       setZone({ ...zone, center: coord });
       const label = await reverseGeocode(coord);
       if (label) {
+        setStopId(null);
         setName(label);
-        setSearchQuery(label);
       }
     }
   };
@@ -238,6 +299,16 @@ export function MapAlarmScreen() {
     const nextVerts = [...zone.vertices, coord];
     setZone({ type: 'polygon', vertices: nextVerts });
     setSelectedVertex(nextVerts.length - 1);
+    setMovingVertexMode(false);
+  };
+
+  const handleMovePolygonVertex = (index: number, coord: LngLat) => {
+    if (zone.type !== 'polygon' || index < 0 || index >= zone.vertices.length) {
+      return;
+    }
+    playTapFeedback();
+    const nextVerts = zone.vertices.map((v, i) => (i === index ? coord : v));
+    setZone({ type: 'polygon', vertices: nextVerts });
   };
 
   const handleAddAfterSelected = () => {
@@ -247,6 +318,7 @@ export function MapAlarmScreen() {
     const res = insertVertexAfter(zone.vertices, idx);
     setZone({ type: 'polygon', vertices: res.vertices });
     setSelectedVertex(res.newIndex);
+    setMovingVertexMode(false);
   };
 
   const handleDeleteSelectedVertex = () => {
@@ -261,6 +333,7 @@ export function MapAlarmScreen() {
     const nextVerts = zone.vertices.filter((_, i) => i !== selectedVertex);
     setZone({ type: 'polygon', vertices: nextVerts });
     setSelectedVertex(null);
+    setMovingVertexMode(false);
   };
 
   const handleUndoPolygon = () => {
@@ -268,12 +341,14 @@ export function MapAlarmScreen() {
     playTapFeedback();
     setZone({ type: 'polygon', vertices: zone.vertices.slice(0, -1) });
     setSelectedVertex(null);
+    setMovingVertexMode(false);
   };
 
   const handleResetPolygon = () => {
     playTapFeedback();
     setZone(createDefaultPolygonAround(getZoneCenter(zone)));
     setSelectedVertex(null);
+    setMovingVertexMode(false);
   };
 
   const handleToggleNudge = (m: 0 | NudgeMinute) => {
@@ -289,8 +364,17 @@ export function MapAlarmScreen() {
     );
   };
 
-  const handleSaveFavorite = () => {
+  /**
+   * Heart toggles BOTH Save AND Unsave cleanly!
+   */
+  const handleToggleFavorite = () => {
     playTapFeedback();
+    if (matchedSavedStop) {
+      deleteStop(matchedSavedStop.id);
+      setStopId(null);
+      return;
+    }
+
     const id = stopId ?? `stop-${Date.now()}`;
     const payload: SavedStop = {
       id,
@@ -318,9 +402,11 @@ export function MapAlarmScreen() {
 
   const handleStart = () => {
     playTapFeedback();
+    const cleanName = name.trim() || 'Pinned Stop';
+    addRecentPlace(cleanName, getZoneCenter(zone));
     startTrip({
       stopId: stopId ?? undefined,
-      destinationName: name.trim() || 'Pinned Stop',
+      destinationName: cleanName,
       zone,
       alertMode,
       playOn,
@@ -348,6 +434,12 @@ export function MapAlarmScreen() {
     },
   };
 
+  const hasDropdownContent =
+    filteredSaved.length > 0 ||
+    filteredRecents.length > 0 ||
+    searchResults.length > 0 ||
+    searching;
+
   return (
     <View style={[styles.root, { backgroundColor: palette.canvas }]}>
       {/* Full-Bleed Map */}
@@ -356,15 +448,18 @@ export function MapAlarmScreen() {
         zoom={14.2}
         zone={zone}
         selectedVertexIndex={selectedVertex}
+        movingVertexMode={movingVertexMode}
         onMapPress={handleMapTap}
         onSelectVertex={(idx) => {
           playTapFeedback();
           setSelectedVertex(idx);
+          if (idx === null) setMovingVertexMode(false);
         }}
         onAddVertex={handleAddPolygonVertex}
+        onMoveVertex={handleMovePolygonVertex}
       />
 
-      {/* Top Search Bar + Saved Locations Dropdown */}
+      {/* Top Search Bar + Saved / Recents / Live Results Dropdown */}
       <View
         style={[
           styles.topOverlay,
@@ -375,6 +470,7 @@ export function MapAlarmScreen() {
           <Pressable
             onPress={() => {
               playTapFeedback();
+              Keyboard.dismiss();
               navigateTab('home');
             }}
             style={[
@@ -403,16 +499,28 @@ export function MapAlarmScreen() {
               onFocus={() => setSearchOpen(true)}
               onChangeText={(txt) => {
                 setSearchQuery(txt);
-                setName(txt || 'Pinned Stop');
+                setSearchOpen(true);
               }}
+              onSubmitEditing={triggerImmediateSearch}
+              returnKeyType="search"
               placeholder={t('searchPlaceholder')}
               placeholderTextColor={palette.inkMuted}
               style={[styles.searchInput, { color: palette.inkPrimary }]}
             />
-            {searchOpen ? (
+            {searching ? (
+              <ActivityIndicator size="small" color={palette.green} />
+            ) : searchQuery.length > 0 || searchOpen ? (
               <Pressable
-                onPress={() => setSearchOpen(false)}
-                hitSlop={8}
+                onPress={() => {
+                  if (searchQuery.length > 0) {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                  } else {
+                    setSearchOpen(false);
+                    Keyboard.dismiss();
+                  }
+                }}
+                hitSlop={10}
               >
                 <X size={16} color={palette.inkMuted} strokeWidth={2.3} />
               </Pressable>
@@ -420,8 +528,8 @@ export function MapAlarmScreen() {
           </View>
         </View>
 
-        {/* Search Dropdown: Saved Stops + OSM Nominatim Results */}
-        {searchOpen ? (
+        {/* Search Dropdown: Saved (name only) + Recents (name only) + Live PH Search Results */}
+        {searchOpen && hasDropdownContent ? (
           <View
             style={[
               styles.dropdown,
@@ -433,87 +541,125 @@ export function MapAlarmScreen() {
               style={styles.dropdownScroll}
               keyboardShouldPersistTaps="handled"
             >
-              {matchingSavedStops.map((s) => (
-                <Pressable
-                  key={s.id}
-                  onPress={() => applySavedStop(s)}
-                  style={[
-                    styles.dropdownItem,
-                    { backgroundColor: palette.surfaceSubtle },
-                  ]}
-                >
-                  <View
-                    style={[
-                      styles.dropdownDot,
-                      { backgroundColor: s.accentColor },
-                    ]}
-                  >
-                    <MapPin size={13} color="#FFFFFF" strokeWidth={2.4} />
-                  </View>
-                  <View style={styles.dropdownTextWrap}>
-                    <Text
-                      style={[
-                        styles.dropdownTitle,
-                        { color: palette.inkPrimary },
-                      ]}
-                      numberOfLines={1}
+              {/* Live Search Results */}
+              {searchResults.length > 0 ? (
+                <View style={styles.dropdownGroup}>
+                  {searchResults.map((res) => (
+                    <Pressable
+                      key={res.id}
+                      onPress={() => applyGeocodeResult(res)}
+                      style={styles.dropdownRow}
                     >
-                      {s.name}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.dropdownSub,
-                        { color: palette.inkMuted },
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {s.zone.type === 'circle'
-                        ? `${t('circle')} · ${formatDist(s.zone.radiusMeters)}`
-                        : `${t('polygon')} · ${s.zone.vertices.length} pts`}{' '}
-                      · {formatNudgesLabel(s.nudges, t('off'))}
-                    </Text>
-                  </View>
-                </Pressable>
-              ))}
+                      <Search
+                        size={14}
+                        color={palette.green}
+                        strokeWidth={2.3}
+                      />
+                      <View style={styles.dropdownTextWrap}>
+                        <Text
+                          style={[
+                            styles.dropdownName,
+                            { color: palette.inkPrimary },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {res.name}
+                        </Text>
+                        {res.subtitle ? (
+                          <Text
+                            style={[
+                              styles.dropdownSub,
+                              { color: palette.inkMuted },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {res.subtitle}
+                          </Text>
+                        ) : null}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
 
-              {nominatimResults.map((res) => (
-                <Pressable
-                  key={res.id}
-                  onPress={() => applyGeocodeResult(res)}
-                  style={styles.dropdownItemPlain}
-                >
-                  <Search size={14} color={palette.inkMuted} />
-                  <View style={styles.dropdownTextWrap}>
-                    <Text
+              {/* Saved Locations (Place Name Only) */}
+              {filteredSaved.length > 0 ? (
+                <View style={styles.dropdownGroup}>
+                  <Text
+                    style={[styles.sectionTag, { color: palette.inkMuted }]}
+                  >
+                    Saved
+                  </Text>
+                  {filteredSaved.map((s) => (
+                    <Pressable
+                      key={s.id}
+                      onPress={() => applySavedStop(s)}
                       style={[
-                        styles.dropdownTitle,
-                        { color: palette.inkPrimary },
+                        styles.dropdownRow,
+                        { backgroundColor: palette.surfaceSubtle },
                       ]}
-                      numberOfLines={1}
                     >
-                      {res.name}
-                    </Text>
-                    {res.subtitle ? (
+                      <View
+                        style={[
+                          styles.savedMiniDot,
+                          { backgroundColor: s.accentColor },
+                        ]}
+                      >
+                        <MapPin size={12} color="#FFFFFF" strokeWidth={2.5} />
+                      </View>
                       <Text
                         style={[
-                          styles.dropdownSub,
-                          { color: palette.inkMuted },
+                          styles.dropdownName,
+                          { color: palette.inkPrimary, flex: 1 },
                         ]}
                         numberOfLines={1}
                       >
-                        {res.subtitle}
+                        {s.name}
                       </Text>
-                    ) : null}
-                  </View>
-                </Pressable>
-              ))}
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+
+              {/* Recents (Place Name Only) */}
+              {filteredRecents.length > 0 ? (
+                <View style={styles.dropdownGroup}>
+                  <Text
+                    style={[styles.sectionTag, { color: palette.inkMuted }]}
+                  >
+                    Recents
+                  </Text>
+                  {filteredRecents.map((r) => (
+                    <Pressable
+                      key={r.id}
+                      onPress={() => applyRecentPlace(r)}
+                      style={styles.dropdownRow}
+                    >
+                      <Clock
+                        size={14}
+                        color={palette.inkMuted}
+                        strokeWidth={2.2}
+                      />
+                      <Text
+                        style={[
+                          styles.dropdownName,
+                          { color: palette.inkPrimary, flex: 1 },
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {r.name}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
             </ScrollView>
           </View>
         ) : null}
       </View>
 
-      {/* Selected Polygon Vertex Floating Chip (+ Add / Delete; tap map to unselect) */}
-      {zone.type === 'polygon' && selectedVertex !== null ? (
+      {/* Selected Polygon Vertex Floating Chip (Move + Add + Delete; drag amber handle directly OR tap Move then tap map) */}
+      {zone.type === 'polygon' && selectedVertex !== null && !searchOpen ? (
         <View
           style={[
             styles.vertexChip,
@@ -530,6 +676,35 @@ export function MapAlarmScreen() {
           <Text style={[styles.vertexLabel, { color: palette.inkPrimary }]}>
             {t('point')} {selectedVertex + 1}
           </Text>
+          <Pressable
+            onPress={() => {
+              playTapFeedback();
+              setMovingVertexMode((prev) => !prev);
+            }}
+            style={[
+              styles.vertexActionBtn,
+              styles.moveBtn,
+              {
+                backgroundColor: movingVertexMode
+                  ? palette.amber
+                  : palette.amberSoft,
+              },
+            ]}
+          >
+            <Move
+              size={11}
+              color={movingVertexMode ? '#FFFFFF' : palette.amber}
+              strokeWidth={2.5}
+            />
+            <Text
+              style={[
+                styles.vertexDelText,
+                { color: movingVertexMode ? '#FFFFFF' : palette.amber },
+              ]}
+            >
+              {movingVertexMode ? 'Tap map' : 'Move'}
+            </Text>
+          </Pressable>
           <Pressable
             onPress={handleAddAfterSelected}
             style={[
@@ -572,7 +747,7 @@ export function MapAlarmScreen() {
         </View>
 
         <View style={styles.sheetContent}>
-          {/* Location Name + Sleek Pink-Red Save Heart */}
+          {/* Location Name + Sleek Pink-Red Save/Unsave Heart */}
           <View style={styles.titleRow}>
             <Text
               style={[styles.stopTitle, { color: palette.inkPrimary }]}
@@ -581,14 +756,14 @@ export function MapAlarmScreen() {
               {name}
             </Text>
             <Pressable
-              onPress={handleSaveFavorite}
+              onPress={handleToggleFavorite}
               style={[
                 styles.favBtn,
                 {
                   backgroundColor: isSaved ? palette.rose : palette.roseSoft,
                 },
               ]}
-              accessibilityLabel="Save stop"
+              accessibilityLabel={isSaved ? 'Unsave stop' : 'Save stop'}
             >
               <Heart
                 size={15}
@@ -969,7 +1144,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: spacing.md,
     right: spacing.md,
-    zIndex: 20,
+    zIndex: 40,
+    elevation: 28,
     gap: 8,
   },
   searchRow: {
@@ -1001,41 +1177,44 @@ const styles = StyleSheet.create({
   },
   dropdown: {
     borderRadius: radii.md,
-    padding: 8,
-    maxHeight: 230,
+    padding: 10,
+    maxHeight: 270,
+    elevation: 24,
   },
   dropdownScroll: {
     flexGrow: 0,
   },
-  dropdownItem: {
+  dropdownGroup: {
+    gap: 4,
+    marginBottom: 8,
+  },
+  sectionTag: {
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+    paddingHorizontal: 6,
+    paddingBottom: 2,
+  },
+  dropdownRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 10,
     paddingVertical: 9,
-    borderRadius: 14,
-    marginBottom: 4,
+    borderRadius: 12,
   },
-  dropdownItemPlain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-  },
-  dropdownDot: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+  savedMiniDot: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dropdownTextWrap: {
     flex: 1,
   },
-  dropdownTitle: {
+  dropdownName: {
     fontFamily: fonts.bold,
-    fontSize: 12,
+    fontSize: 13,
   },
   dropdownSub: {
     fontFamily: fonts.medium,
@@ -1046,25 +1225,31 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     paddingVertical: 7,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: radii.pill,
-    zIndex: 18,
+    zIndex: 25,
+    elevation: 18,
   },
   vertexColorDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   vertexLabel: {
     fontFamily: fonts.bold,
     fontSize: 12,
   },
   vertexActionBtn: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radii.pill,
+  },
+  moveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   vertexAddText: {
     fontFamily: fonts.bold,

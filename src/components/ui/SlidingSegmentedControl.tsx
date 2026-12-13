@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -32,10 +32,9 @@ export interface SlidingSegmentedControlProps<T extends string> {
 }
 
 /**
- * Animated sliding pill segmented toggle matching Himpil's finalized v4 UI:
- * - Smooth spring-animated thumb
- * - Restrained subtle elevation shadow
- * - Tactile tap feedback
+ * Animated sliding pill segmented toggle:
+ * - Snaps immediately to the current value on first mount/layout (never replays animation from index 0)
+ * - Smoothly spring-slides only when the user actually changes the selection
  */
 export function SlidingSegmentedControl<T extends string>({
   options,
@@ -58,14 +57,30 @@ export function SlidingSegmentedControl<T extends string>({
       : 0;
 
   const translateX = useSharedValue(0);
+  const initializedRef = useRef(false);
+  const lastIndexRef = useRef(activeIndex);
 
   useEffect(() => {
-    if (segmentWidth > 0) {
-      translateX.value = withSpring(activeIndex * segmentWidth, {
+    if (segmentWidth <= 0) return;
+
+    const target = activeIndex * segmentWidth;
+    if (!initializedRef.current) {
+      // Snap synchronously on first layout — no phantom slide from index 0
+      translateX.value = target;
+      initializedRef.current = true;
+      lastIndexRef.current = activeIndex;
+      return;
+    }
+
+    if (lastIndexRef.current !== activeIndex) {
+      lastIndexRef.current = activeIndex;
+      translateX.value = withSpring(target, {
         damping: 20,
-        stiffness: 260,
+        stiffness: 280,
         mass: 0.85,
       });
+    } else {
+      translateX.value = target;
     }
   }, [activeIndex, segmentWidth, translateX]);
 
@@ -74,17 +89,16 @@ export function SlidingSegmentedControl<T extends string>({
   }));
 
   const handleLayout = (e: LayoutChangeEvent) => {
-    setTrackWidth(e.nativeEvent.layout.width);
+    const w = e.nativeEvent.layout.width;
+    if (w !== trackWidth) {
+      setTrackWidth(w);
+    }
   };
 
   return (
     <View
       onLayout={handleLayout}
-      style={[
-        styles.track,
-        { backgroundColor: palette.surfaceSubtle },
-        style,
-      ]}
+      style={[styles.track, { backgroundColor: palette.surfaceSubtle }, style]}
     >
       {segmentWidth > 0 ? (
         <Animated.View

@@ -1,5 +1,5 @@
 import { Bell, Home, MapPin, Settings } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -19,6 +19,7 @@ export interface BottomNavBarProps {
 
 /**
  * Icons-only 4-tab bottom menu bar with smooth spring-sliding active pill.
+ * Snaps synchronously on initial layout and glides smoothly on user tab presses.
  */
 export function BottomNavBar({ activeTab, onSelectTab }: BottomNavBarProps) {
   const { palette, playTapFeedback } = useHimpilTheme();
@@ -31,14 +32,27 @@ export function BottomNavBar({ activeTab, onSelectTab }: BottomNavBarProps) {
     barWidth > horizontalPad * 2 ? (barWidth - horizontalPad * 2) / 4 : 0;
 
   const translateX = useSharedValue(0);
+  const initializedRef = useRef(false);
+  const lastIdxRef = useRef(activeIdx);
 
   useEffect(() => {
-    if (slotWidth > 0) {
-      translateX.value = withSpring(activeIdx * slotWidth, {
+    if (slotWidth <= 0) return;
+    const target = activeIdx * slotWidth;
+    if (!initializedRef.current) {
+      translateX.value = target;
+      initializedRef.current = true;
+      lastIdxRef.current = activeIdx;
+      return;
+    }
+    if (lastIdxRef.current !== activeIdx) {
+      lastIdxRef.current = activeIdx;
+      translateX.value = withSpring(target, {
         damping: 20,
-        stiffness: 250,
+        stiffness: 260,
         mass: 0.9,
       });
+    } else {
+      translateX.value = target;
     }
   }, [activeIdx, slotWidth, translateX]);
 
@@ -62,7 +76,10 @@ export function BottomNavBar({ activeTab, onSelectTab }: BottomNavBarProps) {
 
   return (
     <View
-      onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w !== barWidth) setBarWidth(w);
+      }}
       style={[
         styles.bar,
         {

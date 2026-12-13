@@ -7,7 +7,6 @@ import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
-  runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withRepeat,
@@ -68,14 +67,15 @@ export function OnTripScreen() {
   const maxSlide = Math.max(0, trackWidth - 64);
 
   const slideGesture = Gesture.Pan()
+    .runOnJS(true)
     .onUpdate((e) => {
       knobX.value = Math.max(0, Math.min(maxSlide, e.translationX));
     })
     .onEnd(() => {
       if (maxSlide > 20 && knobX.value >= maxSlide * 0.78) {
         knobX.value = withSpring(maxSlide);
-        runOnJS(playTapFeedback)();
-        runOnJS(dismissWakeOverlay)();
+        playTapFeedback();
+        dismissWakeOverlay();
       } else {
         knobX.value = withSpring(0, { damping: 18, stiffness: 240 });
       }

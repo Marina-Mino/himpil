@@ -28,12 +28,20 @@ const FALLBACK_STATE: AudioRouteState = {
 
 export function getAudioRouteState(): AudioRouteState {
   if (!nativeModule) return FALLBACK_STATE;
-  return nativeModule.getAudioRouteState();
+  try {
+    return nativeModule.getAudioRouteState() ?? FALLBACK_STATE;
+  } catch {
+    return FALLBACK_STATE;
+  }
 }
 
 export function isEarphonesConnected(): boolean {
   if (!nativeModule) return false;
-  return nativeModule.isEarphonesConnected();
+  try {
+    return Boolean(nativeModule.isEarphonesConnected());
+  } catch {
+    return false;
+  }
 }
 
 export function addAudioRouteListener(
@@ -42,5 +50,9 @@ export function addAudioRouteListener(
   if (!nativeModule) {
     return { remove: () => {} };
   }
-  return nativeModule.addListener('onAudioRouteChange', listener);
+  try {
+    return nativeModule.addListener('onAudioRouteChange', listener);
+  } catch {
+    return { remove: () => {} };
+  }
 }
