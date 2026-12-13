@@ -42,8 +42,8 @@
     "web": "expo start --web",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "build:apk": "npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a",
-    "build:apk:universal": "npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease",
+    "build:apk": "npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a -Pandroid.enableMinifyInReleaseBuilds=false",
+    "build:apk:universal": "npx expo prebuild --platform android --clean && cd android && ./gradlew assembleRelease -Pandroid.enableMinifyInReleaseBuilds=false",
     "install:apk": "adb install -r android/app/build/outputs/apk/release/app-release.apk"
   },
   "private": true
