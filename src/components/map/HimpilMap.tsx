@@ -310,7 +310,7 @@ export function HimpilMap({
         {/* Draggable handle for the selected polygon vertex */}
         {interactive && selectedVertexCoord ? (
           <ViewAnnotation
-            id={`selected-vertex-${selectedVertexIndex}`}
+            id="selected-polygon-vertex"
             lngLat={selectedVertexCoord}
             draggable
             onDragEnd={handleVertexDragEnd}
